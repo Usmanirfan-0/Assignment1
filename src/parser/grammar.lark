@@ -1,0 +1,120 @@
+// =============================================================================
+// TPTP FOF (First-Order Form) grammar — subset sufficient for Algorithm 2.
+//
+// Reference: TPTP BNF — http://tptp.org/TPTP/SyntaxBNF.html
+//
+// Scope:
+//   - fof( name, role, formula ).  annotated formulae
+//   - all FOL connectives: ~ & | => <= <=> <~> ~& ~|
+//   - quantifiers ! and ?
+//   - equality = and inequality !=
+//   - $true / $false
+//   - line comments %... and block comments /* ... */
+//   - quoted names and integers as identifiers/constants
+//
+// Out of scope (intentionally — not needed for Algorithm 2 / FOL):
+//   - include() directives
+//   - tff/thf/cnf annotations (the assignment targets FOL, so FOF is enough)
+//   - distinct objects, types, conditional terms
+//
+// Operator structure is taken straight from the TPTP BNF: & and | are
+// left-associative within themselves but cannot mix without parens, and the
+// "non-associative" connectives may not chain at all without parens. The
+// parser is built with Earley so the ambiguity around bare predicates vs.
+// constants in equality position resolves automatically.
+// =============================================================================
+
+start: tptp_input*
+
+tptp_input: annotated_formula
+          | include_directive
+
+annotated_formula: "fof" "(" name "," role "," fof_formula ")" "."
+
+// `include('path').`  or  `include('path', [name_list]).`
+// Ignored at parse time; benchmark loader resolves them out-of-band.
+include_directive: "include" "(" SINGLE_QUOTED ("," "[" formula_name_list? "]")? ")" "."
+
+formula_name_list: name ("," name)*
+
+name: LOWER_WORD | INTEGER | SINGLE_QUOTED
+role: LOWER_WORD
+
+// --- Formulae ---------------------------------------------------------------
+
+?fof_formula: fof_or_formula
+            | fof_and_formula
+            | fof_nonassoc_formula
+            | fof_unit_formula
+
+fof_or_formula:       fof_unit_formula ("|" fof_unit_formula)+
+fof_and_formula:      fof_unit_formula ("&" fof_unit_formula)+
+fof_nonassoc_formula: fof_unit_formula NONASSOC_CONNECTIVE fof_unit_formula
+
+?fof_unit_formula: fof_unitary_formula
+                 | fof_unary_formula
+
+fof_unary_formula: "~" fof_unit_formula
+
+?fof_unitary_formula: fof_quantified_formula
+                    | atomic_formula
+                    | "(" fof_formula ")"
+
+fof_quantified_formula: QUANTIFIER "[" variable_list "]" ":" fof_unit_formula
+
+variable_list: VARIABLE ("," VARIABLE)*
+
+// --- Atomic formulae --------------------------------------------------------
+
+?atomic_formula: defined_atom
+               | equality_formula
+               | predicate_application
+
+defined_atom: TRUE_CONST | FALSE_CONST
+
+equality_formula: term EQ_OP term
+
+predicate_application: atomic_word ("(" term_list ")")?
+
+// --- Terms ------------------------------------------------------------------
+
+?term: variable
+     | function_application
+     | constant
+
+variable: VARIABLE
+
+function_application: atomic_word "(" term_list ")"
+
+constant: atomic_word | INTEGER
+
+// TPTP "atomic_word" — either a bare lowercase identifier or a single-quoted
+// string. Real benchmarks use quoted forms for symbols like '+', '>=', '==>'.
+atomic_word: LOWER_WORD | SINGLE_QUOTED
+
+term_list: term ("," term)*
+
+// --- Tokens -----------------------------------------------------------------
+
+QUANTIFIER: "!" | "?"
+
+// Order matters for prefix overlaps: longer alternatives are listed first
+// (Lark resolves by maximal munch on terminals, but listing-order helps too).
+NONASSOC_CONNECTIVE: "<=>" | "<~>" | "=>" | "<=" | "~&" | "~|"
+
+EQ_OP: "!=" | "="
+
+TRUE_CONST:  "$true"
+FALSE_CONST: "$false"
+
+VARIABLE:      /[A-Z][A-Za-z0-9_]*/
+LOWER_WORD:    /[a-z][A-Za-z0-9_]*/
+INTEGER:       /[0-9]+/
+SINGLE_QUOTED: /'(?:\\.|[^'\\])*'/
+
+COMMENT_LINE:  /%[^\n]*/
+COMMENT_BLOCK: /\/\*([^*]|\*(?!\/))*\*\//
+
+%ignore COMMENT_LINE
+%ignore COMMENT_BLOCK
+%ignore /[ \t\r\n]+/
